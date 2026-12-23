@@ -254,18 +254,26 @@ struct NewTaskField: View {
     let model: AppModel
     let lane: Lane
     var cardStyle = true
-    @ViewState private var title = ""
+
+    /// Kept in the model, so folding the lane doesn't lose it.
+    private var title: Binding<String> {
+        Binding {
+            model.newTaskDraft?.laneID == lane.id ? model.newTaskDraft?.title ?? "" : ""
+        } set: { title in
+            model.newTaskDraft = title.isEmpty ? nil : (lane.id, title)
+        }
+    }
 
     var body: some View {
         PlainTextField(
-            placeholder: "Task title", text: $title,
+            placeholder: "Task title", text: title,
             font: .systemFont(ofSize: 13, weight: .medium),
             wraps: true, focusesOnAppear: true,
             onSubmit: {
-                if model.addTask(titled: title, in: lane) { title = "" }
+                if model.addTask(titled: title.wrappedValue, in: lane) { title.wrappedValue = "" }
             },
             onCancel: close,
-            onEndEditing: { if title.isEmpty { close() } }
+            onEndEditing: { if title.wrappedValue.isEmpty { close() } }
         )
             .padding(cardStyle ? 12 : 0)
             .background {
@@ -283,7 +291,7 @@ struct NewTaskField: View {
     }
 
     private func close() {
-        title = ""
+        title.wrappedValue = ""
         if model.addingTaskInLaneID == lane.id { model.addingTaskInLaneID = nil }
     }
 }

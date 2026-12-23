@@ -21,6 +21,61 @@ final class FoldedLaneTests: XCTestCase {
         XCTAssertEqual(board.defaults.string(forKey: SettingKey.foldedLanes), "")
     }
 
+    @MainActor func testOnlyLanesTheBoardShowsCanFold() throws {
+        let board = try Board()
+        defer { board.close() }
+        let model = board.model
+        let backlog = try XCTUnwrap(model.backlogLane)
+        XCTAssertEqual(model.foldableLanes.map(\.id), model.lanes.map(\.id))
+        board.defaults.set(false, forKey: SettingKey.showBacklogColumn)
+        XCTAssertFalse(model.foldableLanes.contains { $0.id == backlog.id }, "no Backlog column")
+        board.defaults.set(true, forKey: SettingKey.showBacklogColumn)
+        board.defaults.set(WorkLayout.list.rawValue, forKey: SettingKey.workLayout)
+        XCTAssertEqual(model.foldableLanes, [], "List view")
+        XCTAssertFalse(PaletteCommand.available(in: model).contains { $0.id.hasPrefix("fold-") })
+        board.defaults.set(WorkLayout.kanban.rawValue, forKey: SettingKey.workLayout)
+        model.projectTab = .overview
+        XCTAssertEqual(model.foldableLanes, [], "another tab")
+    }
+
+    @MainActor func testUnfoldAllIsInThePaletteWhileALaneIsFolded() throws {
+        let board = try Board()
+        defer { board.close() }
+        let model = board.model
+        XCTAssertFalse(PaletteCommand.available(in: model).contains { $0.id == "unfold-all" })
+        model.setFolded(true, lanes: [board.todo, board.done])
+        let unfold = try XCTUnwrap(PaletteCommand.available(in: model).first { $0.id == "unfold-all" })
+        XCTAssertEqual(unfold.title, "Unfold All Lanes")
+        unfold.run(model)
+        XCTAssertFalse(model.lanes.contains(where: model.isFolded))
+    }
+
+    @MainActor func testOpeningAnItemShowsItsFoldedLane() throws {
+        let board = try Board()
+        defer { board.close() }
+        let model = board.model
+        model.setFolded(true, lanes: [board.todo])
+        model.destination = .home
+        model.open(board.task)
+        XCTAssertEqual(model.selectedTaskID, board.task.id)
+        XCTAssertFalse(model.isFolded(board.todo))
+    }
+
+    @MainActor func testHalfTypedTaskWaitsWhileItsLaneIsFolded() throws {
+        let board = try Board()
+        defer { board.close() }
+        let model = board.model
+        model.addingTaskInLaneID = board.todo.id
+        model.newTaskDraft = (board.todo.id, "Call the")
+        model.setFolded(true, lanes: [board.todo])
+        XCTAssertNil(model.addingTaskInLaneID)
+        model.setFolded(false, lanes: [board.todo])
+        XCTAssertEqual(model.addingTaskInLaneID, board.todo.id)
+        XCTAssertEqual(model.newTaskDraft?.title, "Call the")
+        model.destination = .home
+        XCTAssertNil(model.newTaskDraft, "another page starts fresh")
+    }
+
     @MainActor func testDropOnFoldedLaneLandsOnTop() async throws {
         try await checkDrop(row: nil)
     }
