@@ -22,6 +22,16 @@ extension AppModel {
         return showsBacklog ? lanes : boardLanes
     }
 
+    /// The half-typed title of a new task in `lane`. Each lane keeps its own, so closing one lane's empty
+    /// field leaves another's alone.
+    func newTaskTitle(in lane: Lane) -> String {
+        newTaskTitles[lane.id] ?? ""
+    }
+
+    func setNewTaskTitle(_ title: String, in lane: Lane) {
+        newTaskTitles[lane.id] = title.isEmpty ? nil : title
+    }
+
     /// Folds lanes on the board to a strip without cards, or opens them again. What was open from a lane
     /// closes with it, so folding hides its work items; a half-typed new task waits and opens again with
     /// its lane.
@@ -32,8 +42,8 @@ extension AppModel {
         if isFolded {
             if let id = addingTaskInLaneID, ids.contains(id) { addingTaskInLaneID = nil }
             if let task = selectedTask, ids.contains(task.laneId) { selectedTaskID = nil }
-        } else if let id = newTaskDraft?.laneID, ids.contains(id) {
-            addingTaskInLaneID = id
+        } else if let lane = lanes.first(where: { !newTaskTitle(in: $0).isEmpty }) {
+            addingTaskInLaneID = lane.id
         }
         defaults.set(folded.rawValue, forKey: SettingKey.foldedLanes)
     }

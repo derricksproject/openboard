@@ -66,14 +66,18 @@ final class FoldedLaneTests: XCTestCase {
         defer { board.close() }
         let model = board.model
         model.addingTaskInLaneID = board.todo.id
-        model.newTaskDraft = (board.todo.id, "Call the")
+        model.setNewTaskTitle("Call the", in: board.todo)
         model.setFolded(true, lanes: [board.todo])
         XCTAssertNil(model.addingTaskInLaneID)
+        // Another lane's field opens and closes empty, which clears only its own title.
+        model.addingTaskInLaneID = board.done.id
+        model.setNewTaskTitle("", in: board.done)
+        model.addingTaskInLaneID = nil
         model.setFolded(false, lanes: [board.todo])
         XCTAssertEqual(model.addingTaskInLaneID, board.todo.id)
-        XCTAssertEqual(model.newTaskDraft?.title, "Call the")
+        XCTAssertEqual(model.newTaskTitle(in: board.todo), "Call the")
         model.destination = .home
-        XCTAssertNil(model.newTaskDraft, "another page starts fresh")
+        XCTAssertEqual(model.newTaskTitle(in: board.todo), "", "another page starts fresh")
     }
 
     @MainActor func testDropOnFoldedLaneLandsOnTop() async throws {

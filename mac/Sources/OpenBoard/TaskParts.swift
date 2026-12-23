@@ -257,11 +257,7 @@ struct NewTaskField: View {
 
     /// Kept in the model, so folding the lane doesn't lose it.
     private var title: Binding<String> {
-        Binding {
-            model.newTaskDraft?.laneID == lane.id ? model.newTaskDraft?.title ?? "" : ""
-        } set: { title in
-            model.newTaskDraft = title.isEmpty ? nil : (lane.id, title)
-        }
+        Binding { model.newTaskTitle(in: lane) } set: { model.setNewTaskTitle($0, in: lane) }
     }
 
     var body: some View {

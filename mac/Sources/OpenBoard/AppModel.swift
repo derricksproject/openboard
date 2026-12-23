@@ -112,7 +112,7 @@ final class AppModel {
             boardDrag.leaveProject(model: self)
             selectedTaskID = nil
             addingTaskInLaneID = nil
-            newTaskDraft = nil
+            newTaskTitles = [:]
             clearFilters()
             if case .project(let id) = destination {
                 defaults.set(id, forKey: SettingKey.lastProjectID)
@@ -134,8 +134,8 @@ final class AppModel {
     /// The task whose title is being edited in place on its card or row.
     var renamingTaskID: String?
     var addingTaskInLaneID: String?
-    /// The title being typed for a new task, kept while its lane is folded.
-    var newTaskDraft: (laneID: String, title: String)?
+    /// Titles being typed for new tasks, by lane, kept while a lane is folded.
+    var newTaskTitles: [String: String] = [:]
     var dragging: DraggedTask?
     /// The task that was just dropped; its card skips the move animation for a moment.
     var settlingTaskID: String?
