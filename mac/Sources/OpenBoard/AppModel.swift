@@ -479,7 +479,9 @@ final class AppModel {
         clearFilters()
         selectedTaskID = task.id
         // Its card shows, so a folded lane opens.
-        if let lane = lanes.first(where: { $0.id == task.laneId }), isFolded(lane) { setFolded(false, lanes: [lane]) }
+        if let lane = lanes.first(where: { $0.id == task.laneId }), isFolded(lane) {
+            setFolded(false, lanes: [lane], reopensField: false)
+        }
     }
 
     // MARK: Filters

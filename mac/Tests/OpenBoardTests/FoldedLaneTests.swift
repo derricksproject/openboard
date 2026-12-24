@@ -98,6 +98,20 @@ final class FoldedLaneTests: XCTestCase {
         model.addingTaskInLaneID = nil
         model.setFolded(false, lanes: [board.done, board.todo])
         XCTAssertEqual(model.addingTaskInLaneID, board.todo.id)
+        // Swimlanes have no new-task field, so none opens unseen to take the keyboard later.
+        model.addingTaskInLaneID = nil
+        model.setFolded(true, lanes: [board.todo])
+        board.defaults.set(SwimlaneGroup.priority.rawValue, forKey: SettingKey.swimlanes)
+        model.setFolded(false, lanes: [board.todo])
+        XCTAssertNil(model.addingTaskInLaneID)
+        board.defaults.set(SwimlaneGroup.none.rawValue, forKey: SettingKey.swimlanes)
+        // Opening an item in a folded lane shows it, without opening the lane's field.
+        model.setFolded(true, lanes: [board.todo])
+        model.open(board.task)
+        XCTAssertFalse(model.isFolded(board.todo))
+        XCTAssertEqual(model.selectedTaskID, board.task.id)
+        XCTAssertNil(model.addingTaskInLaneID)
+        XCTAssertEqual(model.newTaskTitle(in: board.todo), "Call the", "its title still waits")
     }
 
     @MainActor func testDropOnFoldedLaneLandsOnTop() async throws {
