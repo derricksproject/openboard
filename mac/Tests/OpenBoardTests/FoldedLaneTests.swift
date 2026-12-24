@@ -80,6 +80,26 @@ final class FoldedLaneTests: XCTestCase {
         XCTAssertEqual(model.newTaskTitle(in: board.todo), "", "another page starts fresh")
     }
 
+    @MainActor func testUnfoldingLeavesAnOpenFieldAlone() throws {
+        let board = try Board()
+        defer { board.close() }
+        let model = board.model
+        // To Do keeps a title while folded; Done, never folded, keeps one from a field left for another.
+        model.setNewTaskTitle("Call the", in: board.todo)
+        model.setFolded(true, lanes: [board.todo])
+        model.setNewTaskTitle("Pay the", in: board.done)
+        // A field is open in Done: unfolding To Do doesn't take it away.
+        model.addingTaskInLaneID = board.done.id
+        model.setFolded(false, lanes: [board.todo])
+        XCTAssertEqual(model.addingTaskInLaneID, board.done.id)
+        XCTAssertEqual(model.newTaskTitle(in: board.todo), "Call the", "its title still waits for its + button")
+        // With no field open, Unfold All opens the lane that was folded, not one that never was.
+        model.setFolded(true, lanes: [board.todo])
+        model.addingTaskInLaneID = nil
+        model.setFolded(false, lanes: [board.done, board.todo])
+        XCTAssertEqual(model.addingTaskInLaneID, board.todo.id)
+    }
+
     @MainActor func testDropOnFoldedLaneLandsOnTop() async throws {
         try await checkDrop(row: nil)
     }

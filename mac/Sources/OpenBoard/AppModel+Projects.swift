@@ -34,15 +34,18 @@ extension AppModel {
 
     /// Folds lanes on the board to a strip without cards, or opens them again. What was open from a lane
     /// closes with it, so folding hides its work items; a half-typed new task waits and opens again with
-    /// its lane.
+    /// its lane, unless another lane's field is open by then. Only one field is open at a time: the other
+    /// lanes keep their titles for their + button.
     func setFolded(_ isFolded: Bool, lanes: [Lane]) {
         var folded = defaults.choice(SettingKey.foldedLanes, default: FoldedLanes())
+        let wasFolded = folded
         for lane in lanes { folded.set(lane, folded: isFolded) }
         let ids = Set(lanes.map(\.id))
         if isFolded {
             if let id = addingTaskInLaneID, ids.contains(id) { addingTaskInLaneID = nil }
             if let task = selectedTask, ids.contains(task.laneId) { selectedTaskID = nil }
-        } else if let lane = lanes.first(where: { !newTaskTitle(in: $0).isEmpty }) {
+        } else if addingTaskInLaneID == nil,
+                  let lane = lanes.first(where: { wasFolded.contains($0) && !newTaskTitle(in: $0).isEmpty }) {
             addingTaskInLaneID = lane.id
         }
         defaults.set(folded.rawValue, forKey: SettingKey.foldedLanes)
