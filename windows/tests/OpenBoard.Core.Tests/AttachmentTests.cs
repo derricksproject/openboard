@@ -66,6 +66,34 @@ public class AttachmentTests
     }
 
     [Fact]
+    public async Task BackupsKeepAttachedFilesAndAnImportBringsThemBack()
+    {
+        using var temp = new TempStore();
+        var (_, task) = CreateTask(temp.Store);
+        var source = Path.Combine(temp.Folder, "spec.txt");
+        File.WriteAllText(source, "spec");
+        var file = temp.Store.AddAttachment(task.Id, source);
+        var copy = Path.Combine(Backups.Folder(temp.Path), "attachments", file.StorageKey);
+        var settings = AppSettings.InMemory();
+        var model = temp.Model(settings);
+
+        settings.Set(SettingKey.BackUpAttachments, false);
+        Assert.True(Backups.BackUp(model));
+        Assert.False(File.Exists(copy));
+        settings.Set(SettingKey.BackUpAttachments, true);
+        string? error = null;
+        Assert.True(await Backups.BackUpAsync(temp.Path, settings, message => error = message));
+        Assert.Null(error);
+        Assert.Equal("spec", File.ReadAllText(copy));
+
+        temp.Store.DeleteTask(task.Id);
+        var backup = Directory.GetFiles(Backups.Folder(temp.Path), "*.json").Last();
+        Assert.NotNull(model.ImportJson(File.ReadAllText(backup), ImportMode.Merge));
+        Assert.Equal(new AttachmentCopies { Copied = 1 }, model.RestoreAttachments(backup));
+        Assert.Equal("spec", File.ReadAllText(temp.Store.AttachmentPath(file.Id)));
+    }
+
+    [Fact]
     public void AttachmentsRejectInvalidInputsAndInMemoryStore()
     {
         using var memory = ProjectStore.Open(ProjectStore.InMemory);

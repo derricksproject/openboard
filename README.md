@@ -57,7 +57,7 @@ remain in History. Agents use
 JSON export retains resolved commits; repository paths stay local to this machine.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: one SQLite file, export everything or one project as JSON (⇧⌘E, ⌥⌘E), import
-merged or replacing (⇧⌘I), and a daily JSON backup.
+merged or replacing (⇧⌘I), and a daily backup with your attachments.
 - **Settings**: light, dark, or system; accent color; card density and what cards show; ten app
 icons in black and white.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list,

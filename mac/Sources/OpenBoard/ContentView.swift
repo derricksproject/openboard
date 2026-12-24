@@ -12,14 +12,13 @@ struct ContentView: View {
     @AppStorage(SettingKey.pageCornerRadius) private var cornerRadius = PageFrame.defaultCornerRadius
     @AppStorage(SettingKey.pageFrameInFullScreen) private var inFullScreen: FullScreenFrame = .keep
     @AppStorage(SettingKey.sidebarAutoHides) private var autoHides = true
-    @ViewState private var isFullScreen = false
     @ViewState private var isPeeking = false
     /// The peeking sidebar is settling into place after Show Sidebar; the one beside the page takes over
     /// once it's there.
     @ViewState private var isDocking = false
 
     private var inset: CGFloat {
-        guard showsFrame, !(isFullScreen && inFullScreen == .hide) else { return 0 }
+        guard showsFrame, !(model.isFullScreen && inFullScreen == .hide) else { return 0 }
         return frameWidth.clamped(to: PageFrame.widths)
     }
 
@@ -63,7 +62,13 @@ struct ContentView: View {
                     .contentShape(Rectangle())
                     .onHover { if $0 { isPeeking = true } }
             }
+            if let y = model.fullScreenLightsY {
+                FullScreenLights(y: y)
+                    .transition(.opacity)
+                    .zIndex(3)
+            }
         }
+        .animation(.easeOut(duration: 0.15), value: model.fullScreenLightsY)
         .animation(.snappy(duration: 0.22), value: isPeeking)
         .onChange(of: model.isSidebarVisible) { _, isVisible in
             if isVisible && isPeeking {
@@ -75,8 +80,8 @@ struct ContentView: View {
         }
         // The traffic lights belong to the sidebar: they hide with it and come back while it peeks. In full
         // screen macOS shows them with the menu bar instead, so they stay there for it.
-        .background(WindowControls(isHidden: !model.isSidebarVisible && !isPeeking && !isFullScreen))
-        .background(MainWindowSetup())
+        .background(WindowControls(isHidden: !model.isSidebarVisible && !isPeeking && !model.isFullScreen))
+        .background(MainWindowSetup { model.fullScreenLightsY = $0 })
         .background { WindowBackground(model: model) }
         .ignoresSafeArea()
         .overlay {
@@ -86,11 +91,11 @@ struct ContentView: View {
             }
         }
         .animation(.snappy(duration: 0.18), value: model.isSearching)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
-            isFullScreen = true
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
+            model.isFullScreen = true
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
-            isFullScreen = false
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
+            model.isFullScreen = false
         }
         .sheet(item: $model.commitBeingViewed) { commit in
             CommitDetailSheet(commit: commit)
@@ -132,6 +137,25 @@ struct ContentView: View {
     }
 }
 
+/// The glass capsule under the traffic lights in full screen, while the menu bar shows them. The buttons
+/// are AppKit's, in a window above this one (`TrafficLights`).
+private struct FullScreenLights: View {
+    let y: CGFloat
+    private static let height = 32.0
+    private static let leading = 10.0
+
+    var body: some View {
+        Color.clear
+            .frame(width: (TrafficLights.fullScreenX - Self.leading) * 2 + TrafficLights.spacing * 2, height: Self.height)
+            .liquidGlass(in: Capsule())
+            .padding(.leading, Self.leading)
+            .padding(.top, y - Self.height / 2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The hidden sidebar, slid in over the page while the pointer is on it, with the traffic lights and
 /// its own sidebar button. Leaving it slides it out.
 private struct PeekingSidebar: View {
@@ -140,17 +164,19 @@ private struct PeekingSidebar: View {
     let cornerRadius: Double
     let isDocking: Bool
     let dismiss: () -> Void
+    private static let inset = 4.0
     @ViewState private var leaveTask: Task<Void, Never>?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: isDocking ? 0 : max(10, cornerRadius), style: .continuous)
-        SidebarView(model: model)
+        let inset = isDocking ? 0 : Self.inset
+        SidebarView(model: model, windowInset: inset)
             .frame(width: width)
             .background { WindowBackground(model: model).clipShape(shape) }
             .clipShape(shape)
             .overlay(shape.strokeBorder(.separator.opacity(isDocking ? 0 : 0.7), lineWidth: 0.5))
             .shadow(color: .black.opacity(isDocking ? 0 : 0.25), radius: 18, y: 6)
-            .padding(isDocking ? 0 : 4)
+            .padding(inset)
             .onHover { inside in
                 leaveTask?.cancel()
                 guard !inside else { return }
@@ -298,6 +324,27 @@ struct SidebarToggle: View {
         .focusEffectDisabled()
         .focusable(false)
         .help(model.isSidebarVisible ? "Hide Sidebar (⌘S)" : "Show Sidebar (⌘S)")
+    }
+}
+
+/// Opens Home, the page for all projects (⌘0).
+struct HomeButton: View {
+    let model: AppModel
+
+    var body: some View {
+        let isSelected = model.destination == .home
+        Button {
+            model.destination = .home
+        } label: {
+            Image(systemName: isSelected ? "house.fill" : "house")
+        }
+        .glassButton(circle: true)
+        .controlSize(.small)
+        .focusEffectDisabled()
+        .focusable(false)
+        .help("Home: all projects (⌘0)")
+        .accessibilityLabel("Home")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

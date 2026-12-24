@@ -99,6 +99,17 @@ public class MarkdownTests
         Assert.Contains(result.Spans, span => span.Link == "https://example.com/docs");
         Assert.Equal("attachments/shot.png", result.Lines[^1].ImageSource);
         Assert.Equal("shot", result.Lines[^1].ImageAlt);
+        const string mixed = "- [ ] see ![shot](attachments/shot.png) later\n`![no](attachments/no.png)`";
+        var mixedResult = MarkdownStyler.Style(mixed, null);
+        Assert.Equal(MdSymbol.Unchecked, mixedResult.Lines[0].Symbol);
+        Assert.Null(mixedResult.Lines[0].ImageSource);
+        var mixedImages = MarkdownStyler.Images(mixed, mixedResult.Lines[0].Start, mixedResult.Lines[0].Start + mixedResult.Lines[0].Length);
+        Assert.Equal(("shot", "attachments/shot.png"), (mixedImages[0].Alt, mixedImages[0].Source));
+        Assert.Empty(MarkdownStyler.Images(mixed, mixedResult.Lines[1].Start, mixedResult.Lines[1].Start + mixedResult.Lines[1].Length));
+        const string boxed = "- [x] ![shot](attachments/shot.png)";
+        var boxedResult = MarkdownStyler.Style(boxed, null);
+        Assert.Equal(MdSymbol.Checked, boxedResult.Lines[0].Symbol);
+        Assert.Equal("attachments/shot.png", boxedResult.Lines[0].ImageSource);
         Assert.Equal("## Title", MarkdownStyler.SetHeading("# Title", 2));
         Assert.Equal("Title", MarkdownStyler.SetHeading("## Title", 0));
         Assert.Equal("- item", MarkdownStyler.SetList("1. item", "- "));
@@ -369,5 +380,17 @@ public class AppIconTests
             McpCommand.Wsl(@"C:\Users\Omar\OpenBoard\bin\openboard.exe"));
         Assert.Equal("claude mcp add openboard -- \"/mnt/c/Program Files/OpenBoard/bin/openboard.exe\" mcp",
             McpCommand.Wsl(@"C:\Program Files\OpenBoard\bin\openboard.exe"));
+    }
+}
+
+public class IconSearchTests
+{
+    [Fact]
+    public void MatchesWordsBeforeCollapsingSharedGlyphs()
+    {
+        Assert.Contains("globe.americas.fill", ProjectIcons.Search("AMERICAS globe"));
+        Assert.Empty(ProjectIcons.Search("missing-symbol-name"));
+        var icons = ProjectIcons.Search(" ").ToList();
+        Assert.Equal(icons.Count, icons.Select(n => ProjectIcons.VectorPath(n) ?? ProjectIcons.Glyph(n)).Distinct().Count());
     }
 }

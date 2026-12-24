@@ -15,7 +15,7 @@ mod sidebar;
 mod ui;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,7 +24,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 use openboard_core::{
-    CoreError, Lane, Module, Pin, PinKind, Priority, Project, ProjectStore, TaskItem, TaskKind, TaskLabel, TaskStatus,
+    CoreError, Lane, Module, Pin, PinKind, Priority, Project, ProjectStore, SwimlaneMove, TaskItem, TaskKind,
+    TaskLabel, TaskStatus,
 };
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -78,6 +79,7 @@ pub struct State {
     pub filter: Filter,
     pub lanes: Vec<Lane>,
     pub tasks: Vec<TaskItem>,
+    pub blocked: HashSet<String>,
     pub labels: Vec<TaskLabel>,
     pub modules: Vec<Module>,
     pub pins: Vec<Pin>,
@@ -90,11 +92,15 @@ pub struct State {
     /// What cards show: id, priority, due date, labels, module.
     pub show: [bool; 5],
     pub backlog_column: bool,
+    pub swimlanes: usize,
+    pub collapsed_rows: Vec<(String, SwimlaneMove)>,
     pub dense: bool,
     /// Solid cards instead of the default glass ones, which let the theme show through, as on the Mac.
     pub solid: bool,
     /// Done lanes show items finished in this many days; 0 shows all.
     pub done_days: i64,
+    /// Backups keep a copy of the attached files too.
+    pub back_up_files: bool,
     /// The app icon chosen in Settings, like `columns-dark`.
     pub icon: String,
     /// The window is narrow (half a screen in a tiling layout): less sits side by side.
@@ -236,6 +242,8 @@ impl App {
         let pid = s.pid.clone();
         s.lanes = self.store.lanes(pid.clone()).unwrap_or_default();
         s.tasks = self.store.tasks(pid.clone()).unwrap_or_default();
+        // Home also displays tasks from other projects.
+        s.blocked = self.store.blocked_task_ids(None).unwrap_or_default().into_iter().collect();
         s.labels = self.store.labels(pid.clone()).unwrap_or_default();
         s.modules = self.store.modules(pid.clone()).unwrap_or_default();
         s.pins = self.store.pins(pid).unwrap_or_default();
@@ -270,9 +278,20 @@ impl App {
     pub fn save_settings(&self) {
         let s = self.st.borrow();
         let show: String = s.show.iter().map(|on| if *on { '1' } else { '0' }).collect();
+        let swimlanes = s.swimlanes;
         let text = format!(
-            "project={}\nlist={}\nappearance={}\naccent={}\nsidebar={}\nshow={show}\nbacklog={}\ndense={}\nsolid={}\ndone={}\nicon={}\n",
-            s.pid, s.list, s.appearance, s.accent, s.sidebar, s.backlog_column, s.dense, s.solid, s.done_days, s.icon
+            "swimlanes={swimlanes}\nproject={}\nlist={}\nappearance={}\naccent={}\nsidebar={}\nshow={show}\nbacklog={}\ndense={}\nsolid={}\ndone={}\nbackup_files={}\nicon={}\n",
+            s.pid,
+            s.list,
+            s.appearance,
+            s.accent,
+            s.sidebar,
+            s.backlog_column,
+            s.dense,
+            s.solid,
+            s.done_days,
+            s.back_up_files,
+            s.icon
         );
         let path = settings_path();
         if let Some(folder) = path.parent() {
@@ -397,7 +416,8 @@ impl App {
         Path::new(&self.store_path).parent().unwrap_or(Path::new(".")).join("Backups")
     }
 
-    /// Writes a JSON export to `Backups/OpenBoard <today> <tag>.json`; false when it couldn't.
+    /// Writes a JSON export to `Backups/OpenBoard <today> <tag>.json`; false when it couldn't. The
+    /// attached files follow on a thread of their own: the first time there may be gigabytes to copy.
     pub fn write_backup(&self, tag: &str) -> bool {
         let folder = self.backups();
         let name = format!("OpenBoard {} {tag}", ui::today());
@@ -406,8 +426,15 @@ impl App {
             && std::fs::write(folder.join(format!("{}.json", name.trim_end())), json).is_ok();
         if !written {
             eprintln!("openboard: backup to {} failed", folder.display());
+            return false;
         }
-        written
+        let (store, copying) = (self.store.clone(), self.st.borrow().back_up_files);
+        std::thread::spawn(move || {
+            if let Err(error) = store.back_up_attachments(copying) {
+                eprintln!("openboard: some attachments weren't backed up: {error}");
+            }
+        });
+        true
     }
 
     /// A JSON export next to the data file once a day, the newest 14 kept, as the Mac app does.
@@ -433,6 +460,7 @@ fn load_settings(state: &mut State) {
     state.show = [true; 5];
     state.backlog_column = true;
     state.done_days = 30;
+    state.back_up_files = true;
     let Ok(text) = std::fs::read_to_string(settings_path()) else { return };
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
@@ -443,10 +471,12 @@ fn load_settings(state: &mut State) {
             "accent" => state.accent = value.into(),
             "sidebar" => state.sidebar = value != "false",
             "show" => value.chars().zip(state.show.iter_mut()).for_each(|(c, on)| *on = c != '0'),
+            "swimlanes" => state.swimlanes = value.parse().ok().filter(|n| *n < 4).unwrap_or_default(),
             "backlog" => state.backlog_column = value != "false",
             "dense" => state.dense = value == "true",
             "solid" => state.solid = value == "true",
             "done" => state.done_days = value.parse().unwrap_or(30),
+            "backup_files" => state.back_up_files = value != "false",
             "icon" => state.icon = value.into(),
             _ => {}
         }
@@ -582,6 +612,7 @@ fn build(application: &gtk::Application) {
         let name = key.to_lower().name().map(|n| n.to_string()).unwrap_or_default();
         match (name.as_str(), ctrl, shift, alt) {
             ("k", true, false, false) => dialogs::palette(&a),
+            ("l", true, false, false) => dialogs::links::show(&a),
             ("n", true, true, false) => dialogs::edit_project(&a, None),
             ("n", true, false, false) => dialogs::new_task(&a, None),
             ("0", true, false, false) => a.go(View::Home),

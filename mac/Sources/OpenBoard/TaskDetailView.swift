@@ -77,6 +77,9 @@ struct TaskDetailView: View {
     @ViewState private var pendingTextSave: Task<Void, Never>?
     /// How long typing must pause before text fields save on their own.
     private static let typingPause = Duration.seconds(2)
+    /// The panel's visible height and the notes editor's top within it, so the notes reach the bottom.
+    @ViewState private var visibleHeight: CGFloat = 0
+    @ViewState private var notesTop: CGFloat = 0
 
     init(model: AppModel, task: TaskItem) {
         self.model = model
@@ -100,6 +103,9 @@ struct TaskDetailView: View {
     }
 
     private static let top = "top"
+    nonisolated private static let content = "TaskDetailContent"
+    /// The room under the notes editor's top, less its group's and the page's bottom padding.
+    private var notesRoom: CGFloat { floor(visibleHeight - notesTop - 24) }
     private static let titleFont = NSFont.systemFont(
         ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .semibold
     )
@@ -200,16 +206,19 @@ struct TaskDetailView: View {
                         }
                         .frame(minHeight: 24)
                         // Live Preview: the line being edited shows its Markdown, the rest shows formatted.
+                        // They grow with their text down to the panel's bottom, then scroll inside; with less
+                        // room than 360 pt they keep 150 to 360 pt and the panel scrolls instead.
                         MarkdownEditor(
                             text: $draft.notes,
                             placeholder: "Add notes…",
                             minHeight: 150,
-                            maxHeight: 360,
+                            maxHeight: max(360, notesRoom),
                             onFocusChange: { isFocused in if !isFocused { saveText() } },
                             onPasteImage: { tempURL, filename in
                                 model.attachFile(at: tempURL, to: task.id, filename: filename)?.storageKey
                             }
                         )
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { notesTop = $0 }
                     }
                     .padding(12)
                 }
@@ -217,8 +226,10 @@ struct TaskDetailView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
             .id(Self.top)
+            .coordinateSpace(.named(Self.content))
         }
         .scrollIndicators(.never)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
         // Menus, switches, and dates save at once (with any typing so far); typing saves after a pause.
         .onChange(of: draft) {
             var others = draft

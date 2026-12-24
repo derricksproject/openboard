@@ -168,6 +168,7 @@ public static class Parts
             Ui.Item("Rename", () => model.BeginRename(project), "", "project-menu-rename"),
             Ui.Item("Edit Theme…", () => model.EditTheme(project), "", "project-menu-theme"),
             Ui.Item("Project Settings…", () => model.ProjectBeingEdited = project, "", "project-menu-settings"),
+            Ui.Item("Git Repository…", () => _ = GitDialogs.Repository(shell, project), "", "project-menu-repository"),
             Ui.Separator(),
             Ui.Item("New Module…", () => model.NewModule(project), "", "project-menu-module"),
             Ui.Separator(),
@@ -241,7 +242,7 @@ public static class Parts
                 if (pinned) model.Unpin(PinKind.Module, module.Id); else model.PinItem(PinKind.Module, module.Id);
             }, pinned ? "" : ""),
             Ui.Separator(),
-            Ui.Item("Delete", () => model.DeleteModule(module), ""));
+            Ui.Item("Delete…", () => model.ModulePendingDeletion = module, ""));
     }
 
     public static (int Done, int Total, double Fraction, string Percent) Progress(IEnumerable<TaskItem> tasks)

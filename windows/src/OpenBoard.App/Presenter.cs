@@ -48,6 +48,7 @@ public sealed class Presenter
         Presentation.ProjectDeletion => $"delete-project:{Model.ProjectPendingDeletion?.Id}",
         Presentation.LaneRename => $"rename-lane:{Model.LaneBeingRenamed?.Id}",
         Presentation.LaneDeletion => $"delete-lane:{Model.LanePendingDeletion?.Id}",
+        Presentation.ModuleDeletion => $"delete-module:{Model.ModulePendingDeletion?.Id}",
         Presentation.TaskDeletion => $"delete-task:{Model.TaskPendingDeletion?.Id}",
         Presentation.AddLink => $"add-link:{Model.TaskAddingLink?.Id}",
         Presentation.ModuleEditor => $"module:{Model.ModuleBeingEdited?.Id}",
@@ -82,6 +83,7 @@ public sealed class Presenter
         Presentation.ProjectDeletion when Model.ProjectPendingDeletion is { } project => Dialogs.DeleteProject(shell, project),
         Presentation.LaneRename when Model.LaneBeingRenamed is { } lane => Dialogs.RenameLane(shell, lane),
         Presentation.LaneDeletion when Model.LanePendingDeletion is { } lane => Dialogs.DeleteLane(shell, lane),
+        Presentation.ModuleDeletion when Model.ModulePendingDeletion is { } module => Dialogs.DeleteModule(shell, module),
         Presentation.TaskDeletion when Model.TaskPendingDeletion is { } task => Dialogs.DeleteTask(shell, task),
         Presentation.AddLink when Model.TaskAddingLink is { } task => Dialogs.AddLink(shell, task),
         Presentation.ModuleEditor when Model.ModuleBeingEdited is { } module => Dialogs.ModuleEditor(shell, module, isNew: false),
@@ -126,6 +128,7 @@ public sealed class Presenter
             }
         }
         else if (WantedKey() == key) ClearModel(key);
+        else if (key.StartsWith("task:", StringComparison.Ordinal)) sheetBaseline = null;
         sheetSession = null;
         shownKey = null;
         shell.Invalidate();
@@ -145,6 +148,7 @@ public sealed class Presenter
             case "delete-project": Model.ProjectPendingDeletion = null; break;
             case "rename-lane": Model.LaneBeingRenamed = null; break;
             case "delete-lane": Model.LanePendingDeletion = null; break;
+            case "delete-module": Model.ModulePendingDeletion = null; break;
             case "delete-task": Model.TaskPendingDeletion = null; break;
             case "add-link": Model.TaskAddingLink = null; break;
             case "module": Model.ModuleBeingEdited = null; break;
@@ -166,30 +170,13 @@ public sealed class Presenter
         {
             if (e.Key != VirtualKey.Escape) return;
             if (dialog.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > basePopupCount) return;
-            if (dialog.Tag is TaskSheet.SheetSession session)
-            {
-                if (session.NotesLinkOpen())
-                {
-                    e.Handled = true;
-                    session.CancelNotesLink();
-                    return;
-                }
-                if (session.NotesEditing())
-                {
-                    e.Handled = true;
-                    session.EndNotes();
-                    return;
-                }
-            }
-            if (dialog.Tag is TaskSheet.SheetSession dirty && !dirty.IsClean())
-            {
-                e.Handled = true;
-                promptUnsaved = true;
-                dialog.Hide();
-                return;
-            }
             e.Handled = true;
+            if (!TryCloseSheet(dialog)) return;
             dialog.Hide();
+        };
+        dialog.CloseButtonClick += (_, e) =>
+        {
+            if (!TryCloseSheet(dialog)) e.Cancel = true;
         };
 
         PointerEventHandler? backdropHandler = null;
@@ -244,6 +231,28 @@ public sealed class Presenter
             hookedTargets.Clear();
             backdropHandler = null;
         };
+    }
+
+    private bool TryCloseSheet(ContentDialog dialog)
+    {
+        if (dialog.Tag is not TaskSheet.SheetSession session) return true;
+        if (session.NotesLinkOpen())
+        {
+            session.CancelNotesLink();
+            return false;
+        }
+        if (session.NotesEditing())
+        {
+            session.EndNotes();
+            return false;
+        }
+        if (!session.IsClean())
+        {
+            promptUnsaved = true;
+            dialog.Hide();
+            return false;
+        }
+        return true;
     }
 
     private static FrameworkElement? FindNamedDescendant(DependencyObject root, string name)

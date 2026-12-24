@@ -167,6 +167,38 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("b", modifiers: [.command, .option, .shift])
             .disabled(!foldable.contains(where: folded.contains))
+            Menu("Project Overview") {
+                ForEach(Array(OverviewStyle.allCases.enumerated()), id: \.element) { index, style in
+                    Button {
+                        model?.defaults.set(style.rawValue, forKey: SettingKey.overviewStyle)
+                        model?.projectTab = .overview
+                    } label: {
+                        if model?.defaults.choice(SettingKey.overviewStyle, default: OverviewStyle.standard) == style {
+                            Label(style.title, systemImage: "checkmark")
+                        } else {
+                            Text(style.title)
+                        }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.option, .command])
+                }
+            }
+            .disabled(!hasProject)
+            Menu("Home Page") {
+                ForEach(Array(HomeStyle.allCases.enumerated()), id: \.element) { index, style in
+                    Button {
+                        model?.defaults.set(style.rawValue, forKey: SettingKey.homeStyle)
+                        model?.destination = .home
+                    } label: {
+                        if model?.defaults.choice(SettingKey.homeStyle, default: HomeStyle.standard) == style {
+                            Label(style.title, systemImage: "checkmark")
+                        } else {
+                            Text(style.title)
+                        }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.control, .command])
+                }
+            }
+            .disabled(model == nil)
             Menu("Swimlanes") {
                 ForEach(Array(SwimlaneGroup.allCases.enumerated()), id: \.element) { index, group in
                     let selected = model?.defaults.choice(SettingKey.swimlanes, default: SwimlaneGroup.none) == group

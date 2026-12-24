@@ -41,10 +41,9 @@ private struct ProjectHeader: View {
     @ViewState private var actionWidths: [BoardActionsSize: CGFloat] = [:]
     private static let spacing: CGFloat = 14
 
+    /// The actions shrink first, so the tab's name and the chips only go once they are one menu.
     private var actionsSize: BoardActionsSize {
-        let besideTitle = width - titleWidth - Self.spacing
-        let size = BoardActionsSize.largest(in: besideTitle - middleWidth - Self.spacing, widths: actionWidths)
-        return size == .menu ? .largest(in: besideTitle, widths: actionWidths) : size
+        .largest(in: width - titleWidth - middleWidth - Self.spacing * 2, widths: actionWidths)
     }
 
     var body: some View {
@@ -149,8 +148,11 @@ private struct TabActions: View {
     var body: some View {
         switch model.projectTab {
         case .overview:
-            Button("Edit Project…") { model.projectBeingEdited = project }
-                .glassButton()
+            HStack(spacing: 10) {
+                OverviewStyleMenu()
+                Button("Edit Project…") { model.projectBeingEdited = project }
+                    .glassButton()
+            }
         case .workItems:
             if size == .menu {
                 HStack(spacing: 10) {
@@ -290,17 +292,11 @@ private struct BoardOptionsMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .foregroundStyle(model.isFiltering ? Color.accentColor : Color.primary)
+                .foregroundStyle(model.hasActiveFilters ? Color.accentColor : Color.primary)
         }
         .glassMenu(circle: true)
         .help("Layout, filters, and display")
         .accessibilityLabel("Board options")
-    }
-}
-
-private extension AppModel {
-    var isFiltering: Bool {
-        !kindFilter.isEmpty || !priorityFilter.isEmpty || !labelFilter.isEmpty || moduleFilter != nil
     }
 }
 
@@ -335,7 +331,7 @@ private struct FilterControls: View {
                 menuItems
             } label: {
                 Image(systemName: "line.3.horizontal.decrease")
-                    .foregroundStyle(model.isFiltering ? Color.accentColor : Color.primary)
+                    .foregroundStyle(model.hasActiveFilters ? Color.accentColor : Color.primary)
             }
             .glassMenu(circle: true)
             .help("Filters")

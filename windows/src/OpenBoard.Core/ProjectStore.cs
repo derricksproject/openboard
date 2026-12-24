@@ -36,6 +36,8 @@ public sealed class ProjectStore : IDisposable
     public string SuggestProjectKey(string name) => Call<string>("suggest_project_key", new { name });
     public Project RenameProject(string id, string name) => Call<Project>("rename_project", new { id, name });
     public Project UpdateProject(Project project) => Call<Project>("update_project", new { project });
+    public Project SaveProjectLabels(Project project, IEnumerable<TaskLabel> edits, IEnumerable<string> deleted) =>
+        Call<Project>("save_project_labels", new { project, edits, deleted });
     public List<Project> MoveProject(string id, int index) => Call<List<Project>>("move_project", new { id, index = Index(index) });
     public Project SetProjectArchived(string id, bool archived) => Call<Project>("set_project_archived", new { id, archived });
     public void DeleteProject(string id) => Run("delete_project", new { id });
@@ -58,7 +60,11 @@ public sealed class ProjectStore : IDisposable
 
     public List<TaskItem> Tasks(string projectId) => Call<List<TaskItem>>("tasks", new { project_id = projectId });
     public TaskItem CreateTask(string laneId, string title, bool atTop) => Call<TaskItem>("create_task", new { lane_id = laneId, title, at_top = atTop });
-    public TaskItem UpdateTask(TaskItem task) => Call<TaskItem>("update_task", new { task });
+    public TaskItem UpdateTask(TaskItem task) => Call<TaskItem>("update_task_preserving_commit", new { task });
+    public string Repository(string projectId) => Call<string>("project_repository", new { project_id = projectId });
+    public void SetRepository(string projectId, string? path) => Run("set_project_repository", new { project_id = projectId, path });
+    public TaskItem SetCommit(TaskItem task, string? id) => Call<TaskItem>("set_task_commit", new { task, commit_id = id });
+    public CommitDetails CommitDetails(string projectId, string id) => Call<CommitDetails>("commit_details", new { project_id = projectId, id });
     public TaskItem UpdateTaskFrom(TaskItem baseTask, TaskItem edited) =>
         Call<TaskItem>("update_task_from", new { @base = baseTask, task = edited });
     public TaskItem MoveTask(string id, string laneId, int index) => Call<TaskItem>("move_task", new { id, lane_id = laneId, index = Index(index) });
@@ -116,6 +122,9 @@ public sealed class ProjectStore : IDisposable
     public string ExportJson() => Call<string>("export_json", null);
     public string ExportProjectJson(string projectId) => Call<string>("export_project_json", new { project_id = projectId });
     public ImportSummary ImportJson(string json, ImportMode mode) => Call<ImportSummary>("import_json", new { json, mode });
+    public AttachmentCopies BackUpAttachments(bool copying) => Call<AttachmentCopies>("back_up_attachments", new { copying });
+    public AttachmentCopies RestoreAttachments(string importedFile) =>
+        Call<AttachmentCopies>("restore_attachments", new { imported_file = importedFile });
 
 
     private static uint Index(int value) => (uint)Math.Max(0, value);

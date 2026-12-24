@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OpenBoard.Core;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using Windows.System;
@@ -65,6 +66,15 @@ public sealed class MarkdownEditor
     {
         HideLinkBar();
         if (editing) box.Focus(FocusState.Programmatic);
+    }
+
+    public void DismissLink()
+    {
+        if (!IsLinkBarOpen) return;
+        HideLinkBar();
+        if (box.FocusState != FocusState.Unfocused) return;
+        editing = false;
+        ShowMode();
     }
 
     public FrameworkElement DetachToolbar()
@@ -159,6 +169,7 @@ public sealed class MarkdownEditor
             text = normalized;
             undo.Clear();
             redo.Clear();
+            HideLinkBar();
             SetBoxText(text, text.Length, 0);
             ShowMode();
         }
@@ -196,6 +207,7 @@ public sealed class MarkdownEditor
         {
             if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or CheckBox or Hyperlink) return true;
             if (node is Border { Tag: ValueTuple<int, int> }) return true;
+            if (node is Border { Tag: "image" }) return true;
             if (node is Border { Tag: "preview" }) return false;
         }
         return false;
@@ -491,38 +503,21 @@ public sealed class MarkdownEditor
 
     private FrameworkElement LineView(MdResult result, MdLine line)
     {
-        if (line.ImageSource is { } source)
-        {
-            return ImageView(source, line.ImageAlt);
-        }
-        var block = new TextBlock
-        {
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = BodySize,
-            LineHeight = 20,
-            Foreground = line.IsQuote ? Ui.TextSecondary : Ui.TextPrimary,
-        };
-        if (line.HeadingLevel > 0)
-        {
-            block.FontSize = MarkdownStyler.HeadingSizes[line.HeadingLevel - 1];
-            block.LineHeight = block.FontSize + 6;
-            block.FontWeight = FontWeights.SemiBold;
-            block.Margin = new Thickness(0, line.Start == 0 ? 0 : 8, 0, 4);
-        }
-        var from = line.Start + (line.Symbol != MdSymbol.None ? line.SymbolLength : line.IsNumbered ? line.HangLength : 0);
-        AddRuns(block.Inlines, result, from, line.Start + line.Length);
-        if (line.Symbol == MdSymbol.Checked) block.Foreground = Ui.TextSecondary;
+        var images = MarkdownStyler.Images(text, line.Start, line.Start + line.Length);
+        var from = line.Start + PrefixLength(line);
+        FrameworkElement content = images.Count == 0
+            ? TextLine(result, line, from, line.Start + line.Length)
+            : LineWithImages(result, line, images, from);
 
-        FrameworkElement content = block;
         var indent = IndentOf(line);
         if (line.Symbol is MdSymbol.Bullet)
         {
-            content = ListRow(indent, Ui.Text("•", 16, FontWeights.SemiBold, Ui.TextSecondary).Align(HorizontalAlignment.Center, VerticalAlignment.Top).Margin(0, 1, 0, 0), block);
+            content = ListRow(indent, Ui.Text("•", 16, FontWeights.SemiBold, Ui.TextSecondary).Align(HorizontalAlignment.Center, VerticalAlignment.Top).Margin(0, 1, 0, 0), content);
         }
         else if (line.IsNumbered)
         {
             var marker = text.Substring(line.Start, line.HangLength).Trim();
-            content = ListRow(indent, Ui.Text(marker, BodySize, null, Ui.TextSecondary).Align(HorizontalAlignment.Right, VerticalAlignment.Top).Margin(0, 1, 0, 0), block);
+            content = ListRow(indent, Ui.Text(marker, BodySize, null, Ui.TextSecondary).Align(HorizontalAlignment.Right, VerticalAlignment.Top).Margin(0, 1, 0, 0), content);
         }
         else if (line.Symbol is MdSymbol.Unchecked or MdSymbol.Checked)
         {
@@ -548,8 +543,11 @@ public sealed class MarkdownEditor
             check.IsHitTestVisible = false;
             check.Click += (_, _) =>
             {
-                if (checkToggled) return;
-                checkToggled = true;
+                if (checkToggled)
+                {
+                    checkToggled = false;
+                    return;
+                }
                 ToggleCheck(start, checkIndex);
             };
             var hit = new Border
@@ -561,7 +559,7 @@ public sealed class MarkdownEditor
                 Child = check,
                 VerticalAlignment = VerticalAlignment.Top,
             };
-            content = ListRow(indent, hit, block);
+            content = ListRow(indent, hit, content);
         }
         if (line.IsQuote)
         {
@@ -575,6 +573,75 @@ public sealed class MarkdownEditor
             };
         }
         return content;
+    }
+
+    private static int PrefixLength(MdLine line) =>
+        line.Symbol != MdSymbol.None ? line.SymbolLength : line.IsNumbered ? line.HangLength : 0;
+
+    private FrameworkElement LineWithImages(MdResult result, MdLine line, List<(int Start, int Length, string Alt, string Source)> images, int from)
+    {
+        if (images.Count == 1 && line.ImageSource is not null && line.Symbol == MdSymbol.None && !line.IsNumbered && !line.IsQuote && line.HeadingLevel == 0)
+        {
+            return ImageView(images[0].Source, images[0].Alt);
+        }
+        var stack = new StackPanel { Spacing = 2 };
+        var cursor = from;
+        foreach (var image in images)
+        {
+            if (HasVisibleText(result, cursor, image.Start))
+            {
+                stack.Children.Add(TextLine(result, line, cursor, image.Start));
+            }
+            stack.Children.Add(ImageView(image.Source, image.Alt));
+            cursor = image.Start + image.Length;
+        }
+        if (HasVisibleText(result, cursor, line.Start + line.Length))
+        {
+            stack.Children.Add(TextLine(result, line, cursor, line.Start + line.Length));
+        }
+        if (stack.Children.Count != 1) return stack;
+        var only = (FrameworkElement)stack.Children[0];
+        stack.Children.RemoveAt(0);
+        return only;
+    }
+
+    private bool HasVisibleText(MdResult result, int from, int to)
+    {
+        if (to <= from) return false;
+        var hidden = new bool[to - from];
+        foreach (var span in result.Spans)
+        {
+            if (!span.Style.HasFlag(MdStyle.Hidden)) continue;
+            var start = Math.Max(span.Start, from);
+            var end = Math.Min(span.Start + span.Length, to);
+            for (var i = start; i < end; i++) hidden[i - from] = true;
+        }
+        for (var i = from; i < to; i++)
+        {
+            if (!hidden[i - from] && !char.IsWhiteSpace(text[i])) return true;
+        }
+        return false;
+    }
+
+    private TextBlock TextLine(MdResult result, MdLine line, int from, int to)
+    {
+        var block = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = BodySize,
+            LineHeight = 20,
+            Foreground = line.IsQuote ? Ui.TextSecondary : Ui.TextPrimary,
+        };
+        if (line.HeadingLevel > 0)
+        {
+            block.FontSize = MarkdownStyler.HeadingSizes[line.HeadingLevel - 1];
+            block.LineHeight = block.FontSize + 6;
+            block.FontWeight = FontWeights.SemiBold;
+            block.Margin = new Thickness(0, line.Start == 0 ? 0 : 8, 0, 4);
+        }
+        AddRuns(block.Inlines, result, from, to);
+        if (line.Symbol == MdSymbol.Checked) block.Foreground = Ui.TextSecondary;
+        return block;
     }
 
     private void ApplyHangingIndents(RichEditTextDocument document, IReadOnlyList<MdLine> lines)
@@ -935,9 +1002,28 @@ public sealed class MarkdownEditor
             BorderBrush = Ui.CardStroke,
             BorderThickness = new Thickness(1),
         }.Tip(caption);
+        frame.Tag = "image";
+        frame.Tapped += async (_, e) =>
+        {
+            e.Handled = true;
+            await OpenImageAsync(path);
+        };
         image.ImageFailed += (_, _) => ShowImageCaption(frame, caption);
         _ = LoadLocalImage(image, frame, path, caption);
         return frame;
+    }
+
+    private static async Task OpenImageAsync(string fullPath)
+    {
+        try
+        {
+            if (!NoteImages.IsSafeExistingFile(fullPath)) return;
+            var file = await StorageFile.GetFileFromPathAsync(fullPath);
+            await Launcher.LaunchFileAsync(file);
+        }
+        catch
+        {
+        }
     }
 
     private static void ShowImageCaption(Border frame, string caption)
@@ -998,6 +1084,7 @@ public sealed class MarkdownEditor
         if (released is not { } over || over.Start != check.Start) return;
         checkToggled = true;
         ToggleCheck(check.Start, check.Index);
+        preview.DispatcherQueue.TryEnqueue(() => checkToggled = false);
     }
 
     private void ClearCheckPress()

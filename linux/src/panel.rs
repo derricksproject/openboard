@@ -409,6 +409,27 @@ fn dropdown(options: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> g
     menu
 }
 
+fn history_source(actor: &str, outcome: &str) -> String {
+    let result = match outcome {
+        "applied" => "synced",
+        "older" => "not applied (a newer edit won)",
+        "refused" => "refused",
+        "renumbered" => "renumbered",
+        _ => "",
+    };
+    [actor.trim(), result].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+#[test]
+fn history_omits_unknown_actors_and_explains_remote_changes() {
+    assert_eq!(history_source(" ", ""), "");
+    assert_eq!(history_source("cli", ""), "cli");
+    assert_eq!(history_source("", "refused"), "refused");
+    assert_eq!(history_source("agent", "older"), "agent · not applied (a newer edit won)");
+    assert_eq!(history_source("MCP", "applied"), "MCP · synced");
+    assert_eq!(history_source("", "renumbered"), "renumbered");
+}
+
 pub fn build(app: &A) {
     let (what, title, notes, agent) = {
         let s = app.st.borrow();
@@ -510,6 +531,10 @@ pub fn build(app: &A) {
         tabs.append(&tab);
     }
     let a = app.clone();
+    tabs.append(&ui::button(&gtk::Label::new(Some("Links")), "pill", "Work item links (Ctrl L)", move || {
+        crate::dialogs::links::show(&a)
+    }));
+    let a = app.clone();
     tabs.append(&ui::button(&ui::icon("close"), "bare", "Close (Esc)", move || a.select(None)));
     body.append(&tabs);
 
@@ -566,6 +591,10 @@ pub fn build(app: &A) {
             };
             if !text.is_empty() {
                 entry.append(&ui::wrapped(&text, "", 44));
+            }
+            let source = history_source(&change.actor, &change.outcome);
+            if !source.is_empty() {
+                entry.append(&ui::wrapped(&source, "dim small", 44));
             }
             entry.append(&ui::lbl(&ui::stamp(change.at), "dim small"));
             list.append(&entry);

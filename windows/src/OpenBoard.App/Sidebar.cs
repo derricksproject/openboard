@@ -465,6 +465,54 @@ public sealed class SidebarView
     }
 
 
+    private void EnableProjectDrag(StackPanel dots, Button button, string projectId)
+    {
+        // Buttons capture the pointer for a click. Take over only after a horizontal drag.
+        uint? pressed = null;
+        double start = 0;
+        Button? target = null;
+        void Reset()
+        {
+            if (target is not null) target.BorderBrush = Ui.Transparent;
+            target = null;
+            pressed = null;
+        }
+        button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            var point = e.GetCurrentPoint(dots);
+            if (!point.Properties.IsLeftButtonPressed) return;
+            pressed = point.PointerId;
+            start = point.Position.X;
+        }), true);
+        button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (pressed != e.Pointer.PointerId) return;
+            var point = e.GetCurrentPoint(dots);
+            if (!point.Properties.IsLeftButtonPressed) { Reset(); return; }
+            if (target is null && !DotDrag.Starts(start, point.Position.X)) return;
+            var buttons = dots.Children.OfType<Button>().ToList();
+            var index = DotDrag.Target(buttons.Select(dot => ((double)dot.ActualOffset.X, dot.ActualWidth)).ToList(),
+                dots.ActualHeight, point.Position.X, point.Position.Y);
+            var next = index < 0 ? null : buttons[index];
+            if (target == next) return;
+            if (target is not null) target.BorderBrush = Ui.Transparent;
+            target = next;
+            if (target is not null && target != button) target.BorderBrush = primaryInk;
+        }), true);
+        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (pressed != e.Pointer.PointerId) return;
+            var drop = target;
+            Reset();
+            if (drop is null || drop == button) return;
+            var index = dots.Children.IndexOf(drop);
+            if (index >= 0) Model.MoveProject(projectId, index);
+        }), true);
+        button.PointerCanceled += (_, _) => Reset();
+        // A release ends the capture too, so its own handler goes first.
+        button.PointerCaptureLost += (_, _) => dots.DispatcherQueue.TryEnqueue(Reset);
+    }
+
     private void RenderSpaceBar()
     {
         spaceBar.Children.Clear();
@@ -513,6 +561,7 @@ public sealed class SidebarView
                     button.Content = DotGraphic();
             }
             var id = project.Id;
+            EnableProjectDrag(dots, button, id);
             button.Click += (_, _) => Pager.Show(id, Model);
             button.ContextFlyout = Parts.ProjectMenu(shell, project);
             dots.Children.Add(button);

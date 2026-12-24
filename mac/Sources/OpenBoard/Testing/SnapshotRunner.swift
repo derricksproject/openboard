@@ -52,6 +52,11 @@ enum SnapshotRunner {
             NSApp.terminate(nil)
             return
         }
+        if ProcessInfo.processInfo.environment["APP_SNAPSHOT_TIP"] == "1" {
+            await openSettings()
+            await checkInfoTip(model: model, window: window, output: output)
+            exit(failures == 0 ? 0 : 1)
+        }
         if ProcessInfo.processInfo.environment["APP_SNAPSHOT_ATTACHMENTS"] == "1" {
             await captureAttachments(model: model, window: window, output: output)
             NSApp.terminate(nil)
@@ -119,6 +124,7 @@ enum SnapshotRunner {
         await captureLivePreview(model: model, window: window, output: output)
         await checkOpenInSheet(model: model, window: window, output: output)
         await checkSavedLongNotes(model: model, window: window)
+        await checkPanelNotesFill(model: model, window: window, output: output)
         await checkItemLinks(model: model, window: window, output: output)
 
         await setUpConnectors(model: model, window: window, output: output)
@@ -138,12 +144,9 @@ enum SnapshotRunner {
             await checkLabelSettings(model: model, window: window, output: output)
         }
 
+        await checkBackups(model: model)
         await checkSettingsSearch(model: model, window: window, output: output)
-        let settingsItem = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
-        if let settingsItem, let action = settingsItem.action {
-            NSApp.sendAction(action, to: settingsItem.target, from: settingsItem)
-        }
-        try? await Task.sleep(for: .milliseconds(900))
+        await openSettings()
         if let settings = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.canBecomeKey }) {
             for (mode, appearance) in modes {
                 NSApp.appearance = NSAppearance(named: appearance)
@@ -159,12 +162,21 @@ enum SnapshotRunner {
                     capture(settings, to: output.appending(path: "settings-connector-inbox-\(mode).png"))
                 }
             }
+            await checkInfoTip(model: model, window: window, output: output)
             await checkSettingsWindowSearch(model: model, settings: settings, output: output)
         } else {
             log("SNAPSHOT no settings window")
         }
         log("SNAPSHOT done \(output.path)")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    private static func openSettings() async {
+        let settingsItem = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
+        if let settingsItem, let action = settingsItem.action {
+            NSApp.sendAction(action, to: settingsItem.target, from: settingsItem)
+        }
+        try? await Task.sleep(for: .milliseconds(900))
     }
 
     /// Settings > Appearance > Interface style: the pages drawn Solid, which must leave no Liquid Glass
@@ -467,6 +479,65 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
+    /// The task panel's notes grow with their text: short ones keep 150 pt, longer ones grow, and
+    /// long ones stop at the panel's bottom and scroll inside, where typing at their end keeps the
+    /// caret in view. Logs `NOTESFILL` lines and saves `task-panel-notes-short/medium/long-light/dark.png`;
+    /// the notes are put back.
+    private static func checkPanelNotesFill(model: AppModel, window: NSWindow, output: URL) async {
+        guard let project = model.projects.first, let task = model.tasks(forProject: project.id).first else { return }
+        model.destination = .project(project.id)
+        model.projectTab = .workItems
+        let medium = (1...12).map { "- Line \($0) of a note" }.joined(separator: "\n")
+        for (name, notes) in [("short", "A short note."), ("medium", medium), ("long", longNotes)] {
+            var edited = task
+            edited.notes = notes
+            model.save(edited, from: model.tasks.first { $0.id == task.id } ?? task)
+            model.selectedTaskID = task.id
+            try? await Task.sleep(for: .milliseconds(900))
+            guard let content = window.contentView, let editor = notesEditor(in: window), let box = editor.enclosingScrollView,
+                  let panel = box.superview?.enclosingScrollView
+            else {
+                fail("NOTESFILL \(name) notes -> no notes editor")
+                continue
+            }
+            let boxFrame = box.convert(box.bounds, to: content)
+            let panelFrame = panel.convert(panel.bounds, to: content)
+            // Flipped or not, the gap is measured between the two bottoms: the group's and the page's padding.
+            let gap = content.isFlipped ? panelFrame.maxY - boxFrame.maxY : boxFrame.minY - panelFrame.minY
+            let scrolls = editor.frame.height > box.contentSize.height + 20
+            let tall = boxFrame.height.rounded()
+            let sized = switch name {
+            case "short": tall == 150 && !scrolls
+            case "medium": tall > 150 && gap > 25 && !scrolls
+            default: abs(gap - 24) <= 1 && scrolls
+            }
+            check(sized, """
+                NOTESFILL \(name) notes -> box \(Int(boxFrame.height)) tall, \(Int(gap)) above the panel's bottom, \
+                scrolls inside \(scrolls)
+                """)
+            if name == "long" {
+                window.makeFirstResponder(editor)
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+                editor.scrollRangeToVisible(editor.selectedRange())
+                for _ in 0..<3 { editor.insertNewline(nil) }
+                try? await Task.sleep(for: .milliseconds(400))
+                let caretShows = box.documentVisibleRect.intersects(caretRect(editor))
+                check(caretShows, "NOTESFILL typing on the last line -> caret in view \(caretShows)")
+                window.makeFirstResponder(nil)
+            }
+            for (mode, appearance) in modes {
+                NSApp.appearance = NSAppearance(named: appearance)
+                try? await Task.sleep(for: .milliseconds(500))
+                capture(window, to: output.appending(path: "task-panel-notes-\(name)-\(mode).png"))
+            }
+            NSApp.appearance = NSAppearance(named: .aqua)
+        }
+        model.selectedTaskID = nil
+        try? await Task.sleep(for: .milliseconds(400))
+        model.save(task, from: model.tasks.first { $0.id == task.id } ?? task)
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
     private static let longNotes = (1...60).map { "- Line \($0) of a long note" }.joined(separator: "\n")
 
     private static func notesEditor(in sheet: NSWindow) -> MarkdownTextView? {
@@ -510,7 +581,7 @@ enum SnapshotRunner {
         return rect
     }
 
-    private static func check(_ passed: Bool, _ line: String) {
+    static func check(_ passed: Bool, _ line: String) {
         if passed { log(line) } else { fail(line) }
     }
 

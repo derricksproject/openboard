@@ -117,9 +117,9 @@ jobs:
           config.model: "opencode_go/deepseek-v4.1-flash"
           config.fallback_models: '["opencode_go/muse-ember-1.1"]'
           config.custom_model_max_tokens: "1000000"
-          config.reasoning_effort: "high"
+          config.reasoning_effort: "max"
           config.additional_reasoning_effort_models: '["opencode_go/deepseek-v4.1-flash", "opencode_go/muse-ember-1.1"]'
-          # High reasoning can stream for minutes on large diffs; default ai_timeout is 120 s.
+          # Max reasoning can stream for minutes on large diffs; default ai_timeout is 120 s.
           config.ai_timeout: "600"
           # No "Preparing review..." comment and no "Persistent review updated to latest commit" notice:
           # the "Post review notice" step below reports the outcome instead.

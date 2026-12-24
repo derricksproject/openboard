@@ -388,4 +388,11 @@ extension AppModel {
         reload()
         return summary
     }
+
+    /// After an import: the attached files the store lacks, from beside `file` or from the backups.
+    func restoreAttachments(importedFrom file: URL) -> AttachmentCopies? {
+        let copies = attempt { try store.restoreAttachments(importedFile: file.path) }
+        reloadTasks()
+        return copies
+    }
 }

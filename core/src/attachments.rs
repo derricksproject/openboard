@@ -1,6 +1,9 @@
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 use crate::model::MAX_ATTACHMENT_BYTES;
@@ -212,6 +215,106 @@ pub(crate) fn remove_file_best_effort(dir: Option<&Path>, storage_key: &str) {
 pub(crate) fn remove_files_best_effort(dir: Option<&Path>, storage_keys: &[String]) {
     for key in storage_keys {
         remove_file_best_effort(dir, key);
+    }
+}
+
+/// What backing up or restoring attachment files did. `missing` are files found nowhere.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct AttachmentCopies {
+    pub copied: u32,
+    pub missing: u32,
+}
+
+/// The apps' `Backups` folder beside the store. Its JSON files share one `attachments/` in it.
+pub(crate) fn backups_dir(attachments_dir: &Path) -> PathBuf {
+    attachments_dir.with_file_name("Backups")
+}
+
+/// Copies into `to` each file it doesn't have yet, from the first of `sources` that has it. A file
+/// that can't be copied doesn't stop the others; the first error comes back once they're done.
+pub(crate) fn copy_missing(
+    storage_keys: &[String],
+    sources: &[PathBuf],
+    to: &Path,
+) -> Result<AttachmentCopies, CoreError> {
+    let mut copies = AttachmentCopies::default();
+    let mut failure = None;
+    for key in storage_keys {
+        if stored_file(to, key).is_some() {
+            continue;
+        }
+        let Some(source) = sources.iter().find_map(|dir| stored_file(dir, key)) else {
+            copies.missing += 1;
+            continue;
+        };
+        match clone_file(&source, to, key) {
+            Ok(()) => copies.copied += 1,
+            Err(error) => failure = failure.or(Some(error)),
+        }
+    }
+    failure.map_or(Ok(copies), Err)
+}
+
+fn stored_file(dir: &Path, storage_key: &str) -> Option<PathBuf> {
+    resolve_path(dir, storage_key).ok().filter(|path| path.is_file())
+}
+
+/// `fs::copy` lets the file system share the bytes where it can (APFS, Btrfs, ReFS), so a copy
+/// takes no space until the original is deleted.
+fn clone_file(source: &Path, dir: &Path, storage_key: &str) -> Result<(), CoreError> {
+    check_source_metadata(&fs::metadata(source)?)?;
+    fs::create_dir_all(dir)?;
+    let temp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4().simple()));
+    let mut guard = TempFileGuard(Some(temp.clone()));
+    fs::copy(source, &temp)?;
+    // A copy cut short by a power loss would pass for a whole one from then on. A read-only file
+    // can't be opened for this, and copies fine without it.
+    if let Ok(file) = OpenOptions::new().append(true).open(&temp) {
+        file.sync_all()?;
+    }
+    fs::rename(&temp, dir.join(storage_key))?;
+    guard.0 = None;
+    Ok(())
+}
+
+/// Deletes the copies in `<backups>/attachments/` that neither the store (`in_store`) nor a JSON
+/// file in `backups` mentions. When one of those can't be read, everything stays.
+pub(crate) fn prune_backup(backups: &Path, in_store: &HashSet<String>) -> Result<(), CoreError> {
+    let copies = backups.join("attachments");
+    let mut unused: HashSet<String> = file_names(&copies)?;
+    unused.retain(|name| validate_storage_key(name).is_ok() && !in_store.contains(name));
+    if unused.is_empty() {
+        return Ok(());
+    }
+    for name in file_names(backups)?.iter().filter(|name| name.ends_with(".json")) {
+        let listed = fs::read(backups.join(name)).ok().and_then(|json| serde_json::from_slice::<Listed>(&json).ok());
+        let Some(listed) = listed else { return Ok(()) };
+        for attachment in listed.attachments {
+            unused.remove(&attachment.storage_key);
+        }
+    }
+    remove_files_best_effort(Some(&copies), &unused.into_iter().collect::<Vec<_>>());
+    Ok(())
+}
+
+/// The part of an export file that names its attachments' files.
+#[derive(Deserialize)]
+struct Listed {
+    #[serde(default)]
+    attachments: Vec<ListedAttachment>,
+}
+
+#[derive(Deserialize)]
+struct ListedAttachment {
+    storage_key: String,
+}
+
+/// The names in `dir`; none when there is no such folder.
+fn file_names(dir: &Path) -> Result<HashSet<String>, CoreError> {
+    match fs::read_dir(dir) {
+        Ok(entries) => Ok(entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(HashSet::new()),
+        Err(error) => Err(error.into()),
     }
 }
 

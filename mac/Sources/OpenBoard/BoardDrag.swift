@@ -345,8 +345,9 @@ final class BoardDrag: NSObject {
     /// Another project opens: its lanes can't take the card, so let go of it where it came from.
     func leaveProject(model: AppModel) {
         guard pointer.task != nil else { return }
-        ignoresGesture = true
+        // A card that's landing was already let go: the next gesture is a new drag.
         guard pointer.landing == nil, model.dragging?.isLanding != true else { return }
+        ignoresGesture = true
         session = UUID()
         model.endDrag()
         reset()

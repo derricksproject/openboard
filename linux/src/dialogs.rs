@@ -1,6 +1,8 @@
 //! Everything that opens over the window: prompts, the work item and project forms, Settings,
 //! the Ctrl K bar, export, and import.
 
+pub(crate) mod links;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -468,6 +470,18 @@ pub fn settings(app: &A) {
     path.set_selectable(true);
     body.append(&path);
     body.append(&ui::lbl("A JSON backup is written to Backups beside it once a day.", "dim small"));
+    let files = gtk::CheckButton::with_label("Include attachments in backups");
+    files.set_active(app.st.borrow().back_up_files);
+    files.set_tooltip_text(Some(
+        "Also copies your attached files to the Backups folder, so importing a backup brings back files you deleted. \
+         The copy of a deleted file is kept until the last backup that includes it is removed.",
+    ));
+    let a = app.clone();
+    files.connect_toggled(move |files| {
+        a.st.borrow_mut().back_up_files = files.is_active();
+        a.save_settings();
+    });
+    body.append(&files);
 
     let archived: Vec<Project> =
         app.store.projects(true).unwrap_or_default().into_iter().filter(|p| p.archived).collect();
@@ -542,7 +556,16 @@ pub fn import(app: &A) {
                 return b.error("Couldn't write a backup first, so nothing was replaced.");
             }
             if let Some(summary) = b.act(b.store.import_json(json.clone(), mode)) {
-                b.error(&format!("Imported {} projects and {} work items.", summary.projects, summary.tasks));
+                let mut done = format!("Imported {} projects and {} work items.", summary.projects, summary.tasks);
+                match b.store.restore_attachments(path.to_string_lossy().into_owned()) {
+                    Ok(files) if files.missing > 0 => {
+                        done += &format!(" Attached files that couldn't be found: {}.", files.missing);
+                    }
+                    Ok(_) => {}
+                    Err(error) => done += &format!(" Some attached files couldn't be brought back: {error}"),
+                }
+                b.refresh();
+                b.error(&done);
             }
         });
     });
@@ -607,7 +630,8 @@ pub fn palette(app: &A) {
                     ));
                 }
             }
-            let commands: [Command; 9] = [
+            let commands: [Command; 10] = [
+                ("Work item links", "Ctrl L", links::show),
                 ("New work item", "Ctrl N", |a| new_task(a, None)),
                 ("New project", "Ctrl Shift N", |a| edit_project(a, None)),
                 ("Go to Home", "Ctrl 0", |a| a.go(View::Home)),

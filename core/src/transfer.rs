@@ -702,6 +702,7 @@ fn as_import_error(error: CoreError) -> CoreError {
 
 #[cfg(test)]
 mod tests {
+    use crate::attachments::AttachmentCopies;
     use crate::model::{Priority, TaskStatus};
     use crate::store::{IN_MEMORY, ProjectStore};
 
@@ -1184,6 +1185,89 @@ mod tests {
 
         drop(source);
         drop(target);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn backups_keep_attachment_files_until_no_backup_lists_them() {
+        let root = std::env::temp_dir().join(format!("openboard-backup-files-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let photo = root.join("photo.png");
+        fs::write(&photo, b"pixels").unwrap();
+        let store = ProjectStore::open(text(&root.join("mac/OpenBoard.sqlite"))).unwrap();
+        let project = store.create_project("Alpha".into()).unwrap();
+        let todo = lane(&store, &project.id, TaskStatus::Todo).id;
+        let task = store.create_task(todo.clone(), "Keep".into(), false).unwrap();
+        let kept = store.add_attachment(task.id, text(&photo), None).unwrap();
+        let doomed = store.create_task(todo, "Delete".into(), false).unwrap();
+        let lost = store.add_attachment(doomed.id.clone(), text(&photo), None).unwrap();
+        let counts = |copied, missing| AttachmentCopies { copied, missing };
+        let backups = root.join("mac/Backups");
+        let copy = |key: &str| backups.join("attachments").join(key);
+
+        // With the setting off nothing is copied; with it on, each file is, and only once.
+        assert_eq!(store.back_up_attachments(false).unwrap(), counts(0, 0));
+        assert!(!backups.exists());
+        fs::create_dir_all(&backups).unwrap();
+        let backup = backups.join("OpenBoard 2026-01-01.json");
+        fs::write(&backup, store.export_json().unwrap()).unwrap();
+        assert_eq!(store.back_up_attachments(true).unwrap(), counts(2, 0));
+        assert_eq!(store.back_up_attachments(true).unwrap(), counts(0, 0));
+        assert_eq!(fs::read(copy(&kept.storage_key)).unwrap(), b"pixels");
+
+        // Deleting the item deletes its file, but not the copy the backup needs.
+        store.delete_task(doomed.id).unwrap();
+        store.back_up_attachments(true).unwrap();
+        assert!(copy(&lost.storage_key).is_file());
+
+        // Importing the backup brings it back, here and on another computer.
+        store.import_json(fs::read_to_string(&backup).unwrap(), ImportMode::Merge).unwrap();
+        assert_eq!(store.restore_attachments(text(&backup)).unwrap(), counts(1, 0));
+        assert_eq!(fs::read(store.attachment_path(lost.id.clone()).unwrap()).unwrap(), b"pixels");
+        let other = ProjectStore::open(text(&root.join("other/OpenBoard.sqlite"))).unwrap();
+        other.import_json(fs::read_to_string(&backup).unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(other.restore_attachments(text(&root.join("elsewhere.json"))).unwrap(), counts(0, 2));
+        assert_eq!(other.restore_attachments(text(&backup)).unwrap(), counts(2, 0));
+
+        // A copy goes with the last backup that lists it, unless a backup can't be read.
+        store.delete_task(lost.task_id).unwrap();
+        fs::write(&backup, store.export_json().unwrap()).unwrap();
+        let broken = backups.join("OpenBoard 2026-01-02.json");
+        fs::write(&broken, "{").unwrap();
+        store.back_up_attachments(true).unwrap();
+        assert!(copy(&lost.storage_key).is_file());
+        fs::remove_file(&broken).unwrap();
+        fs::write(backups.join("attachments/notes.txt"), "mine").unwrap();
+        store.back_up_attachments(false).unwrap();
+        assert!(!copy(&lost.storage_key).exists());
+        assert!(copy(&kept.storage_key).is_file() && copy("notes.txt").is_file());
+
+        // A file gone from the store too is counted, and a store in memory has none.
+        fs::remove_file(store.attachment_path(kept.id).unwrap()).unwrap();
+        fs::remove_file(copy(&kept.storage_key)).unwrap();
+        assert_eq!(store.back_up_attachments(true).unwrap(), counts(0, 1));
+        let memory = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        assert_eq!(memory.back_up_attachments(true).unwrap(), counts(0, 0));
+        assert_eq!(memory.restore_attachments(text(&backup)).unwrap(), counts(0, 0));
+
+        drop((store, other));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn one_file_that_cannot_be_copied_does_not_stop_the_rest() {
+        let root = std::env::temp_dir().join(format!("openboard-backup-error-{}", uuid::Uuid::new_v4()));
+        let (from, to) = (root.join("from"), root.join("to"));
+        fs::create_dir_all(&from).unwrap();
+        let keys: Vec<String> = (0..2).map(|_| uuid::Uuid::new_v4().simple().to_string()).collect();
+        // Over the size limit, without writing that much.
+        File::create(from.join(&keys[0])).unwrap().set_len(crate::model::MAX_ATTACHMENT_BYTES as u64 + 1).unwrap();
+        fs::write(from.join(&keys[1]), b"fine").unwrap();
+        assert!(attachments::copy_missing(&keys, &[from], &to).is_err());
+        assert!(!to.join(&keys[0]).exists());
+        assert_eq!(fs::read(to.join(&keys[1])).unwrap(), b"fine");
+        assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
         fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -330,6 +330,26 @@ public static class MarkdownStyler
 
     public static string ImageMarkup(string alt, string source) => $"![{alt}]({source.Trim()})";
 
+    public static List<(int Start, int Length, string Alt, string Source)> Images(string text, int from, int to)
+    {
+        var found = new List<(int Start, int Length, string Alt, string Source)>();
+        if (to <= from || from < 0 || to > text.Length) return found;
+        var slice = text[from..to];
+        var code = new List<(int Start, int End)>();
+        foreach (Match match in InlineCode.Matches(slice))
+        {
+            code.Add((from + match.Index, from + match.Index + match.Length));
+        }
+        foreach (Match match in ImagePattern.Matches(slice))
+        {
+            var start = from + match.Index;
+            var end = start + match.Length;
+            if (code.Any(range => start < range.End && end > range.Start)) continue;
+            found.Add((start, match.Length, match.Groups[1].Value, match.Groups[2].Value));
+        }
+        return found;
+    }
+
     public static string ToggleCheck(string text, int lineStart, int checkIndex)
     {
         var at = lineStart + checkIndex;

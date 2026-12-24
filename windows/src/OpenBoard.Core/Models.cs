@@ -129,6 +129,8 @@ public sealed record Lane
     public long SortOrder { get; set; }
 }
 
+public sealed record CommitDetails(string Id, string Repository, string Text, string? GithubUrl);
+
 public sealed record TaskItem
 {
     public string Id { get; set; } = "";
@@ -143,6 +145,8 @@ public sealed record TaskItem
     public long SortOrder { get; set; }
     public long CreatedAt { get; set; }
     public long? CompletedAt { get; set; }
+    public string? CommitId { get; set; }
+    public string? CommitDate { get; set; }
     public List<string> LabelIds { get; set; } = new();
     public TaskKind Kind { get; set; }
     public string? CycleId { get; set; }
@@ -209,6 +213,13 @@ public sealed record SearchResults
     public List<Project> Projects { get; set; } = new();
     public List<TaskItem> Tasks { get; set; } = new();
     public List<Module> Modules { get; set; } = new();
+}
+
+/// What backing up or restoring attachment files did; Missing are files found nowhere.
+public sealed record AttachmentCopies
+{
+    public uint Copied { get; set; }
+    public uint Missing { get; set; }
 }
 
 public sealed record ImportSummary
