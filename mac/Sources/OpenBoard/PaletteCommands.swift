@@ -108,7 +108,7 @@ struct PaletteCommand: Identifiable {
             }
             if foldable.contains(where: model.isFolded) {
                 commands.append(PaletteCommand(id: "unfold-all", title: "Unfold All Lanes", symbol: "chevron.right.2",
-                                               shortcut: "⇧⌥⌘B", keywords: "lanes columns board expand show") {
+                                               shortcut: "⌥⇧⌘B", keywords: "lanes columns board expand show") {
                     $0.setFolded(false, lanes: foldable)
                 })
             }

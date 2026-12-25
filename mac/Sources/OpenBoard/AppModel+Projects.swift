@@ -33,22 +33,28 @@ extension AppModel {
     }
 
     /// Folds lanes on the board to a strip without cards, or opens them again. What was open from a lane
-    /// closes with it, so folding hides its work items; a half-typed new task waits and opens again with
-    /// its lane, unless another lane's field is open by then, swimlanes hide the field, or the lane only
-    /// opens to show an item (`reopensField`). Only one field is open at a time: the other lanes keep their
-    /// titles for their + button.
+    /// closes with it, so folding hides its work items; a new-task field that was open waits with its
+    /// half-typed title and opens again with its lane, unless another lane's field is open by then,
+    /// swimlanes hide the field, or the lane only opens to show an item (`reopensField`). Only one field
+    /// is open at a time: the other lanes keep their titles for their + button.
     func setFolded(_ isFolded: Bool, lanes: [Lane], reopensField: Bool = true) {
         var folded = defaults.choice(SettingKey.foldedLanes, default: FoldedLanes())
-        let wasFolded = folded
         for lane in lanes { folded.set(lane, folded: isFolded) }
         let ids = Set(lanes.map(\.id))
         if isFolded {
-            if let id = addingTaskInLaneID, ids.contains(id) { addingTaskInLaneID = nil }
+            if let id = addingTaskInLaneID, ids.contains(id) {
+                if !newTaskTitle(in: lanes.first { $0.id == id }!).isEmpty { lanesFoldedWhileTyping.insert(id) }
+                addingTaskInLaneID = nil
+            }
             if let task = selectedTask, ids.contains(task.laneId) { selectedTaskID = nil }
-        } else if reopensField, addingTaskInLaneID == nil,
-                  defaults.choice(SettingKey.swimlanes, default: SwimlaneGroup.none) == .none,
-                  let lane = lanes.first(where: { wasFolded.contains($0) && !newTaskTitle(in: $0).isEmpty }) {
-            addingTaskInLaneID = lane.id
+        } else {
+            let waiting = lanes.filter { lanesFoldedWhileTyping.contains($0.id) }
+            lanesFoldedWhileTyping.subtract(ids)
+            if reopensField, addingTaskInLaneID == nil,
+               defaults.choice(SettingKey.swimlanes, default: SwimlaneGroup.none) == .none,
+               let lane = waiting.first(where: { !newTaskTitle(in: $0).isEmpty }) {
+                addingTaskInLaneID = lane.id
+            }
         }
         defaults.set(folded.rawValue, forKey: SettingKey.foldedLanes)
     }

@@ -84,29 +84,37 @@ final class FoldedLaneTests: XCTestCase {
         let board = try Board()
         defer { board.close() }
         let model = board.model
-        // To Do keeps a title while folded; Done, never folded, keeps one from a field left for another.
+        func foldWhileTyping() {
+            model.addingTaskInLaneID = board.todo.id
+            model.setFolded(true, lanes: [board.todo])
+        }
+        // To Do is folded while "Call the" is typed in it; Done keeps a title from a field left for another.
         model.setNewTaskTitle("Call the", in: board.todo)
-        model.setFolded(true, lanes: [board.todo])
+        foldWhileTyping()
         model.setNewTaskTitle("Pay the", in: board.done)
         // A field is open in Done: unfolding To Do doesn't take it away.
         model.addingTaskInLaneID = board.done.id
         model.setFolded(false, lanes: [board.todo])
         XCTAssertEqual(model.addingTaskInLaneID, board.done.id)
         XCTAssertEqual(model.newTaskTitle(in: board.todo), "Call the", "its title still waits for its + button")
-        // With no field open, Unfold All opens the lane that was folded, not one that never was.
-        model.setFolded(true, lanes: [board.todo])
+        // With no field open, Unfold All opens the lane that was folded while typing, not one that never was.
+        foldWhileTyping()
         model.addingTaskInLaneID = nil
         model.setFolded(false, lanes: [board.done, board.todo])
         XCTAssertEqual(model.addingTaskInLaneID, board.todo.id)
-        // Swimlanes have no new-task field, so none opens unseen to take the keyboard later.
+        // A lane folded with its field closed stays closed when unfolded, title or not.
         model.addingTaskInLaneID = nil
         model.setFolded(true, lanes: [board.todo])
+        model.setFolded(false, lanes: [board.todo])
+        XCTAssertNil(model.addingTaskInLaneID)
+        // Swimlanes have no new-task field, so none opens unseen to take the keyboard later.
+        foldWhileTyping()
         board.defaults.set(SwimlaneGroup.priority.rawValue, forKey: SettingKey.swimlanes)
         model.setFolded(false, lanes: [board.todo])
         XCTAssertNil(model.addingTaskInLaneID)
         board.defaults.set(SwimlaneGroup.none.rawValue, forKey: SettingKey.swimlanes)
         // Opening an item in a folded lane shows it, without opening the lane's field.
-        model.setFolded(true, lanes: [board.todo])
+        foldWhileTyping()
         model.open(board.task)
         XCTAssertFalse(model.isFolded(board.todo))
         XCTAssertEqual(model.selectedTaskID, board.task.id)

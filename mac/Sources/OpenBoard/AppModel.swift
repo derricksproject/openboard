@@ -115,6 +115,7 @@ final class AppModel {
             selectedTaskID = nil
             addingTaskInLaneID = nil
             newTaskTitles = [:]
+            lanesFoldedWhileTyping = []
             clearFilters()
             if case .project(let id) = destination {
                 defaults.set(id, forKey: SettingKey.lastProjectID)
@@ -138,6 +139,8 @@ final class AppModel {
     var addingTaskInLaneID: String?
     /// Titles being typed for new tasks, by lane, kept while a lane is folded.
     var newTaskTitles: [String: String] = [:]
+    /// Lanes folded while their new-task field was open: unfolded, they open it again.
+    var lanesFoldedWhileTyping: Set<String> = []
     var dragging: DraggedTask?
     /// The task that was just dropped; its card skips the move animation for a moment.
     var settlingTaskID: String?
