@@ -254,7 +254,17 @@ extension AppModel {
         }
         let key = hasher.finalize()
         if let cache = tileTurnsCache, cache.key == key { return cache.turns }
-        let turns = TileTurns(live + ((try? store.archivedTasks(projectId: project.id)) ?? []))
+        let archived: [TaskItem]
+        do {
+            archived = try store.archivedTasks(projectId: project.id)
+        } catch {
+            // Shown like any store call's failure (`attempt`), once the page has been drawn, and not kept, so the
+            // next drawing reads the archive again.
+            let message = error.userMessage
+            DispatchQueue.main.async { self.errorMessage = message }
+            return TileTurns(live)
+        }
+        let turns = TileTurns(live + archived)
         tileTurnsCache = (key, turns)
         return turns
     }
