@@ -219,11 +219,13 @@ private struct PeekingSidebar: View {
                 leaveTask?.cancel()
                 guard !inside else { return }
                 leaveTask = Task {
-                    // Not while one of its popovers is open; it goes once that closes.
-                    while holdsPopover && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
-                    // A short grace period, so crossing the gap to a popover or menu doesn't close it.
-                    try? await Task.sleep(for: .milliseconds(350))
-                    if !Task.isCancelled && !holdsPopover { dismiss() }
+                    // Not while one of its popovers is open, also one opened during the grace period: it goes
+                    // once that closes. The grace period lets the pointer cross the gap to a popover or menu.
+                    repeat {
+                        while holdsPopover && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+                        try? await Task.sleep(for: .milliseconds(350))
+                    } while holdsPopover && !Task.isCancelled
+                    if !Task.isCancelled { dismiss() }
                 }
             }
     }
