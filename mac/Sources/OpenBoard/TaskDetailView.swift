@@ -272,6 +272,8 @@ struct TaskDetailView: View {
             // Another work item selected: save this one's typing, then show the new one.
             if old.id != new.id {
                 saveText(from: old)
+                // What Escape puts back belongs to the item it was typed in.
+                titleBeforeTyping = nil
                 // Stop editing the title, so typing doesn't carry on into the next item's.
                 if let window = NSApp.keyWindow, (window.firstResponder as? NSTextView)?.isFieldEditor == true {
                     window.makeFirstResponder(nil)
